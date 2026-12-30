@@ -23,7 +23,6 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = 60 * 24
 
     require_jwt_auth: bool = False
-    enable_debug_routes: bool = False
     otp_test_mode: bool = True
     otp_test_value: str = "123456"
     otp_expire_minutes: int = 5
@@ -34,13 +33,13 @@ class Settings(BaseSettings):
 
     cors_origins: str = "*"
 
-    google_vision_credentials_path: str = "credentials/google_vision_key.json"
-
-    aws_access_key_id: str = ""
-    aws_secret_access_key: str = ""
-    aws_region: str = "ap-south-1"
-
-    deepseek_api_key: str = ""
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-helium"
+    gemini_timeout_seconds: float = 60.0
+    # Thinking tokens count toward max output, so keep this cap generous.
+    gemini_thinking_level: str = "low"  # minimal | low | medium | high, or empty for model default
+    gemini_max_output_tokens: int = 8192
+    gemini_max_image_side: int = 1600
 
     @property
     def cors_origin_list(self) -> List[str]:

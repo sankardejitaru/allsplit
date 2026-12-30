@@ -1,9 +1,9 @@
 import re
 import secrets
 from datetime import datetime, timedelta
-from typing import Optional
+from typing import Dict, Iterable, Optional
 
-from app.core.database import contact_invites_collection, people_collection
+from app.core.database import contact_invites_collection, people_collection, users_collection
 from app.utils.mongo import serialize_doc
 
 DEFAULT_COUNTRY_CODE = "91"
@@ -138,6 +138,27 @@ def upsert_saved_contact(
     }
     people_collection.insert_one(doc)
     return serialize_doc(doc)
+
+
+def find_app_users(phones: Iterable[str]) -> Dict[str, dict]:
+    """Return registered AllSplit users for the given phones, keyed by normalized phone."""
+    wanted = {normalized for normalized in map(normalize_phone, phones) if normalized}
+    if not wanted:
+        return {}
+
+    # Older accounts may store the bare 10-digit number.
+    candidates = list(wanted | {phone[-10:] for phone in wanted} | {f"+{phone}" for phone in wanted})
+    cursor = users_collection.find(
+        {"mobile": {"$in": candidates}},
+        {"_id": 0, "mobile": 1, "firstname": 1, "lastname": 1},
+    )
+    return {
+        normalize_phone(doc.get("mobile", "")): {
+            "firstname": str(doc.get("firstname") or "").strip(),
+            "lastname": str(doc.get("lastname") or "").strip(),
+        }
+        for doc in cursor
+    }
 
 
 def create_contact_invite(inviter_mobile: str, firstname: str = "", lastname: str = "") -> dict:

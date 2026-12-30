@@ -87,6 +87,21 @@ export function createInviteStyles(colors) {
       fontWeight: "700",
       fontSize: 16,
     },
+    secondaryBtn: {
+      marginTop: 12,
+      borderWidth: 1,
+      borderColor: colors.primary,
+      borderRadius: 12,
+      paddingVertical: 13,
+      paddingHorizontal: 24,
+      width: "100%",
+      alignItems: "center",
+    },
+    secondaryText: {
+      color: colors.primary,
+      fontWeight: "700",
+      fontSize: 16,
+    },
     hint: {
       marginTop: 16,
       fontSize: 13,

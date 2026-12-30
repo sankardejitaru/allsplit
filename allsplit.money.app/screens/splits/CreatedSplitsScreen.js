@@ -24,6 +24,7 @@ import {
   getCreatorNetDueSummary,
   canCreatorEditBill,
 } from "../../utils/splitStats";
+import { toEditorItem } from "../../utils/itemSplit";
 import { goBackOrNavigate } from "../../utils/navigationHelpers";
 
 function formatRupee(amount) {
@@ -142,13 +143,7 @@ export default function CreatedSplitsScreen({ navigation }) {
       editBill: item,
       returnScreen: "CreatedSplits",
       selectedPeople: item.people || [],
-      Items: (item.items || []).map((entry) => ({
-        id: entry.id,
-        name: entry.name,
-        qty: entry.qty,
-        price: entry.price,
-        split: entry.split_type === "equal" ? "equal" : "consumption",
-      })),
+      Items: (item.items || []).map(toEditorItem),
       split_name: item.split_name || "",
     });
   };

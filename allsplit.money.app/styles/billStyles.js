@@ -55,6 +55,17 @@ export function createBillStyles(colors) {
     alignSelf: "center",
     borderRadius: 50,
   },
+  galleryBtn: {
+    position: "absolute",
+    bottom: 46,
+    left: 40,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: "rgba(0,0,0,0.45)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
   captureText: {
     color: colors.white,
     fontSize: 16,

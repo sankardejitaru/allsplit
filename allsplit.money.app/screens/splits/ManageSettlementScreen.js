@@ -13,7 +13,13 @@ import { useFocusEffect } from "@react-navigation/native";
 import Ionicons from "react-native-vector-icons/Ionicons";
 import DeviceInfo from "react-native-device-info";
 import { createdSplitsList, markSettled, reopenShare, sendReminder, updateSplitName } from "../../services/splitService";
-import { sendPaymentReminder, sendPaymentReminders } from "../../services/notificationService";
+import {
+  sendAppInvite,
+  sendPaymentReminder,
+  sendPaymentReminders,
+} from "../../services/notificationService";
+import { useAppUsers } from "../../hooks/useAppUsers";
+import { toEditorItem } from "../../utils/itemSplit";
 import { createManageSettlementStyles } from "../../styles";
 import { useThemedStyles } from "../../hooks/useThemedStyles";
 import { useAppTheme } from "../../context/ThemeContext";
@@ -142,6 +148,7 @@ export default function ManageSettlementScreen({ route, navigation }) {
       (person) => !findPersonByPhone([person], userMobile)
     );
   }, [bill?.people, userMobile]);
+  const { getStatus: getAppStatus } = useAppUsers(participants.map((person) => person.phone));
 
   const billStatus = getBillSettlementStatus(bill, userMobile);
   const actionBusy =
@@ -177,13 +184,7 @@ export default function ManageSettlementScreen({ route, navigation }) {
       editBill: bill,
       returnScreen: "ManageSettlement",
       selectedPeople: bill.people || [],
-      Items: (bill.items || []).map((entry) => ({
-        id: entry.id,
-        name: entry.name,
-        qty: entry.qty,
-        price: entry.price,
-        split: entry.split_type === "equal" ? "equal" : "consumption",
-      })),
+      Items: (bill.items || []).map(toEditorItem),
       split_name: bill.split_name || "",
     });
   };
@@ -425,7 +426,8 @@ export default function ManageSettlementScreen({ route, navigation }) {
             const pillStyle = settlementStyle(settlement, styles, person);
             const amount = getPersonOweForSplit(bill, person.id);
             const wasReopened = isShareReopened(person);
-            const canMarkReceived = canCreatorMarkReceived(bill, userMobile, person);
+            const isGuest = getAppStatus(person.phone) === "guest";
+            const canMarkReceived = canCreatorMarkReceived(bill, userMobile, person, isGuest);
             const canReopen = canCreatorReopenShare(bill, userMobile, person);
             const canRemind = canCreatorRemind(bill, userMobile, person);
             const isReceiving = settlingPersonId === person.id;
@@ -446,9 +448,26 @@ export default function ManageSettlementScreen({ route, navigation }) {
                   <Text style={styles.compactMeta}>
                     {settlementLabel(settlement, person)} · ₹{amount.toFixed(2)}
                   </Text>
+                  {isGuest ? <Text style={styles.compactMeta}>Not on AllSplit</Text> : null}
                 </View>
 
                 <View style={styles.compactActions}>
+                  {isGuest ? (
+                    <TouchableOpacity
+                      style={styles.textActionBtn}
+                      onPress={() =>
+                        sendAppInvite({
+                          person,
+                          splitName: bill.split_name,
+                          amount: settlement === "settled" ? 0 : amount,
+                        })
+                      }
+                      accessibilityLabel={`Invite ${fullName} to AllSplit`}
+                    >
+                      <Text style={styles.textActionLabel}>Invite</Text>
+                    </TouchableOpacity>
+                  ) : null}
+
                   {canRemind ? (
                     <TouchableOpacity
                       style={[

@@ -13,7 +13,9 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import Contacts from "react-native-contacts";
 import Ionicons from "react-native-vector-icons/Ionicons";
-import { getContact, addnewcontact } from "../../services/contactService";
+import { getContact, addnewcontact, lookupAppUsers } from "../../services/contactService";
+import { sendAppInvite } from "../../services/notificationService";
+import { useAppUsers } from "../../hooks/useAppUsers";
 import { showToast } from "../../utils/toastService";
 import { createSelectPeopleStyles } from "../../styles";
 import { useThemedStyles } from "../../hooks/useThemedStyles";
@@ -27,6 +29,7 @@ import {
   normalizeDbContact,
   normalizeDeviceContact,
   normalizePerson,
+  normalizeParticipantPhone,
   matchesContactSearch,
   filterDeviceContactsExcludingSaved,
 } from "../../utils/phoneUtils";
@@ -58,12 +61,23 @@ export default function SelectPeopleScreen({ navigation, route }) {
   const [firstname, setFirstname] = useState("");
   const [lastname, setLastname] = useState("");
   const [phone, setPhone] = useState("");
+  const [lookup, setLookup] = useState({ phone: "", status: "idle" });
+  const [savingContact, setSavingContact] = useState(false);
+  const [formError, setFormError] = useState("");
   const [selectedPeople, setSelectedPeople] = useState(
     (route.params?.selectedPeople || []).map(normalizePerson).filter((p) => p.phone)
   );
   const [splitName] = useState(route.params?.split_name || "");
   const [items] = useState(route.params?.Items || []);
   const [selfPerson, setSelfPerson] = useState(null);
+  const {
+    getStatus: getAppStatus,
+    getAppUser,
+    remember: rememberAppUsers,
+  } = useAppUsers([
+    ...savedContacts.map((entry) => entry.phone),
+    ...deviceContacts.map((entry) => entry.phone),
+  ]);
   const editMode = route.params?.mode === "edit";
   const editBillId = route.params?.billId;
   const editBill = route.params?.editBill;
@@ -154,6 +168,40 @@ export default function SelectPeopleScreen({ navigation, route }) {
     navigation.setParams({ scannedPerson: undefined });
   }, [route.params?.scannedPerson, navigation]);
 
+  // Check whether a typed number already belongs to an AllSplit user.
+  const typedPhone = normalizeParticipantPhone(phone);
+  useEffect(() => {
+    if (!showAddModal || !typedPhone) {
+      setLookup({ phone: "", status: "idle" });
+      return undefined;
+    }
+
+    let cancelled = false;
+    setLookup({ phone: typedPhone, status: "checking" });
+    const timer = setTimeout(async () => {
+      const users = await lookupAppUsers([typedPhone]);
+      if (cancelled) {
+        return;
+      }
+      if (!users) {
+        setLookup({ phone: typedPhone, status: "idle" });
+        return;
+      }
+      rememberAppUsers([typedPhone], users);
+      const user = users[typedPhone];
+      setLookup({ phone: typedPhone, status: user ? "member" : "guest" });
+      if (user?.firstname) {
+        setFirstname(user.firstname);
+        setLastname(user.lastname || "");
+      }
+    }, 350);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [showAddModal, typedPhone, rememberAppUsers]);
+
   const requestContactsPermission = async () => {
     if (Platform.OS === "android") {
       const granted = await PermissionsAndroid.request(
@@ -237,8 +285,24 @@ export default function SelectPeopleScreen({ navigation, route }) {
         ? filterDeviceContactsExcludingSaved(deviceContacts, savedContacts)
         : savedContacts.map(normalizeDbContact).filter(Boolean);
 
-    return source.filter((person) => matchesContactSearch(person, search));
-  }, [activeTab, deviceContacts, savedContacts, search]);
+    return source
+      .map((person) => {
+        // New accounts are saved with the placeholder name "Me User".
+        const appUser = getAppUser(person.phone);
+        if (person.source === "saved" && person.firstname === "Me" && person.lastname === "User") {
+          const first = appUser?.firstname || "AllSplit user";
+          const last = appUser?.lastname || "";
+          return {
+            ...person,
+            firstname: first,
+            lastname: last,
+            name: `${first} ${last}`.trim() || formatPhoneDisplay(person.phone),
+          };
+        }
+        return person;
+      })
+      .filter((person) => matchesContactSearch(person, search));
+  }, [activeTab, deviceContacts, savedContacts, search, getAppUser]);
 
   const togglePerson = (person) => {
     const normalized = normalizePerson(person);
@@ -265,27 +329,73 @@ export default function SelectPeopleScreen({ navigation, route }) {
     );
   };
 
-  const handleAddContact = async () => {
-    if (!firstname || !lastname || !phone) {
-      showToast("danger", "Missing details", "All fields are required");
+  const closeAddModal = () => {
+    setFirstname("");
+    setLastname("");
+    setPhone("");
+    setShowAddModal(false);
+  };
+
+  const openAddModal = (prefillPhone = "") => {
+    setPhone(prefillPhone);
+    setFormError("");
+    setShowAddModal(true);
+  };
+
+  const handleAddContact = async (withInvite = false) => {
+    if (savingContact) {
       return;
     }
+    if (!typedPhone) {
+      setFormError("Enter a valid 10-digit phone number.");
+      return;
+    }
+    if (selfPerson && phonesMatch(typedPhone, selfPerson.phone)) {
+      setFormError("That's your number. You're already on the bill.");
+      return;
+    }
+    if (!firstname.trim()) {
+      setFormError("Enter a first name.");
+      return;
+    }
+    setFormError("");
 
-    const payload = { firstname, lastname, phone };
+    const payload = {
+      firstname: firstname.trim(),
+      lastname: lastname.trim(),
+      phone: typedPhone,
+    };
 
     try {
+      setSavingContact(true);
       const response = await addnewcontact(payload);
-      if (response.success) {
-        showToast("info", "Contact saved", "Added to your saved contacts");
-        setFirstname("");
-        setLastname("");
-        setPhone("");
-        setShowAddModal(false);
-        setSavedContacts((response.contacts || []).filter((entry) => entry.phone));
-        setActiveTab("saved");
+      if (!response.success) {
+        setFormError(response.message || "Could not add this person. Try again.");
+        return;
+      }
+
+      const contacts = (response.contacts || []).filter((entry) => entry.phone);
+      const saved = response.contact || contacts.find((entry) => phonesMatch(entry.phone, typedPhone));
+      const person = saved ? normalizeDbContact(saved) : null;
+      if (person) {
+        setSelectedPeople((prev) =>
+          prev.some((entry) => phonesMatch(entry.phone, person.phone)) ? prev : [...prev, person]
+        );
+      }
+
+      showToast("info", "Person added", `${payload.firstname} is on this bill`);
+      closeAddModal();
+      setSavedContacts(contacts);
+      setActiveTab("saved");
+      setSearch("");
+
+      if (withInvite) {
+        await sendAppInvite({ person: payload, splitName });
       }
     } catch (error) {
       console.error("Add contact error:", error);
+    } finally {
+      setSavingContact(false);
     }
   };
 
@@ -329,6 +439,7 @@ export default function SelectPeopleScreen({ navigation, route }) {
         (entry) =>
           entry.id === item.id || phonesMatch(entry.phone, item.phone)
       );
+    const appStatus = isSelf ? "unknown" : getAppStatus(item.phone);
 
     return (
       <TouchableOpacity
@@ -344,7 +455,19 @@ export default function SelectPeopleScreen({ navigation, route }) {
             {isSelf ? `${item.name} (You)` : item.name}
           </Text>
           <Text style={styles.phone}>{formatPhoneDisplay(item.phone)}</Text>
+          {appStatus === "member" ? <Text style={styles.memberTag}>On AllSplit</Text> : null}
+          {appStatus === "guest" ? <Text style={styles.phone}>Not on AllSplit</Text> : null}
         </View>
+
+        {appStatus === "guest" ? (
+          <TouchableOpacity
+            style={styles.inviteBtn}
+            onPress={() => sendAppInvite({ person: item, splitName: isSelected ? splitName : "" })}
+            accessibilityLabel={`Invite ${item.name} to AllSplit`}
+          >
+            <Text style={styles.inviteText}>Invite</Text>
+          </TouchableOpacity>
+        ) : null}
 
         <Ionicons
           name={isSelected ? "checkmark-circle" : "ellipse-outline"}
@@ -392,7 +515,11 @@ export default function SelectPeopleScreen({ navigation, route }) {
         >
           <Ionicons name="qr-code-outline" size={20} color="#fff" />
         </TouchableOpacity>
-        <TouchableOpacity style={[styles.addBtn, styles.addBtnSpacer]} onPress={() => setShowAddModal(true)}>
+        <TouchableOpacity
+          style={[styles.addBtn, styles.addBtnSpacer]}
+          onPress={() => openAddModal()}
+          accessibilityLabel="Add person by phone number"
+        >
           <Ionicons name="person-add-outline" size={20} color="#fff" />
         </TouchableOpacity>
       </View>
@@ -433,14 +560,24 @@ export default function SelectPeopleScreen({ navigation, route }) {
           data={displayedPeople}
           keyExtractor={(item) => item.id}
           renderItem={renderPerson}
-          extraData={search}
+          extraData={{ search, selectedPeople, getAppStatus }}
           contentContainerStyle={styles.listContent}
           showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          ListHeaderComponent={
+            <TouchableOpacity
+              style={styles.addPersonRow}
+              onPress={() => openAddModal(normalizeParticipantPhone(search) ? search : "")}
+            >
+              <Ionicons name="person-add-outline" size={18} color={colors.primary} />
+              <Text style={styles.addPersonText}>Add someone by phone number</Text>
+            </TouchableOpacity>
+          }
           ListEmptyComponent={
             <Text style={styles.emptyText}>
               {activeTab === "device"
                 ? "No device contacts found. Try saved contacts or add manually."
-                : "No saved contacts yet. Add one with the + button."}
+                : "No saved contacts found. Add someone by phone number."}
             </Text>
           }
         />
@@ -467,8 +604,38 @@ export default function SelectPeopleScreen({ navigation, route }) {
         <View style={styles.modalOverlay}>
           <SafeAreaView edges={["bottom"]} style={styles.modalSafeArea}>
           <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>Add contact</Text>
+            <Text style={styles.modalTitle}>Add person</Text>
 
+            <TextInput
+              style={styles.modalInput}
+              value={phone}
+              placeholder="Phone number"
+              placeholderTextColor={colors.textMuted}
+              keyboardType="phone-pad"
+              onChangeText={(value) => {
+                const autofilled = getAppUser(typedPhone);
+                if (
+                  autofilled?.firstname &&
+                  firstname === autofilled.firstname &&
+                  normalizeParticipantPhone(value) !== typedPhone
+                ) {
+                  setFirstname("");
+                  setLastname("");
+                }
+                setPhone(value);
+              }}
+            />
+            {lookup.status === "checking" ? (
+              <Text style={styles.lookupHint}>Checking AllSplit…</Text>
+            ) : null}
+            {lookup.status === "member" ? (
+              <Text style={[styles.lookupHint, styles.memberTag]}>This person is on AllSplit.</Text>
+            ) : null}
+            {lookup.status === "guest" ? (
+              <Text style={styles.lookupHint}>
+                Not on AllSplit yet. You can still add them and send an invite.
+              </Text>
+            ) : null}
             <TextInput
               style={styles.modalInput}
               value={firstname}
@@ -479,28 +646,31 @@ export default function SelectPeopleScreen({ navigation, route }) {
             <TextInput
               style={styles.modalInput}
               value={lastname}
-              placeholder="Last name"
+              placeholder="Last name (optional)"
               placeholderTextColor={colors.textMuted}
               onChangeText={setLastname}
             />
-            <TextInput
-              style={styles.modalInput}
-              value={phone}
-              placeholder="Phone number"
-              placeholderTextColor={colors.textMuted}
-              keyboardType="phone-pad"
-              onChangeText={setPhone}
-            />
+            {formError ? <Text style={styles.formError}>{formError}</Text> : null}
 
             <View style={styles.modalActions}>
-              <TouchableOpacity
-                style={styles.modalCancel}
-                onPress={() => setShowAddModal(false)}
-              >
+              <TouchableOpacity style={styles.modalCancel} onPress={closeAddModal}>
                 <Text style={styles.modalCancelText}>Cancel</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={styles.modalSave} onPress={handleAddContact}>
-                <Text style={styles.modalSaveText}>Save contact</Text>
+              {lookup.status === "guest" ? (
+                <TouchableOpacity
+                  style={styles.modalSecondary}
+                  onPress={() => handleAddContact(true)}
+                  disabled={savingContact}
+                >
+                  <Text style={styles.inviteText}>Add & invite</Text>
+                </TouchableOpacity>
+              ) : null}
+              <TouchableOpacity
+                style={styles.modalSave}
+                onPress={() => handleAddContact(false)}
+                disabled={savingContact}
+              >
+                <Text style={styles.modalSaveText}>{savingContact ? "Adding…" : "Add"}</Text>
               </TouchableOpacity>
             </View>
           </View>

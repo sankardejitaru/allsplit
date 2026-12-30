@@ -2,9 +2,10 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from app.api.deps import get_actor_mobile, require_auth
+from app.api.deps import get_actor_mobile, get_current_user, require_auth
 from app.core.database import people_collection
 from app.schemas.split import (
+    AppUserLookupRequest,
     ContactCreateRequest,
     ContactEnsureRequest,
     ContactInviteAcceptRequest,
@@ -12,6 +13,7 @@ from app.schemas.split import (
 from app.services.contact_service import (
     create_contact_invite,
     ensure_saved_contact,
+    find_app_users,
     find_contact_invite,
     normalize_phone,
     person_full_name,
@@ -68,6 +70,19 @@ def add_contacts(
 def get_contacts(_: Optional[str] = Depends(require_auth)):
     contacts = serialize_docs(list(people_collection.find({})))
     return {"contacts": contacts}
+
+
+@router.post("/lookup-app-users")
+def lookup_app_users(
+    data: AppUserLookupRequest,
+    _: str = Depends(get_current_user),
+):
+    """Tell a signed-in user which of the given phone numbers use AllSplit."""
+    users = find_app_users(data.phones)
+    return {
+        "success": True,
+        "users": [{"phone": phone, **profile} for phone, profile in users.items()],
+    }
 
 
 @router.post("/ensure-self-contact")

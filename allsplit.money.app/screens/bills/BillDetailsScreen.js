@@ -10,7 +10,18 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { MaterialCommunityIcons } from 'react-native-vector-icons';
 import { MyOweAdd, updateSplit } from "../../services/splitService";
-import { notifySplitParticipants } from "../../services/notificationService";
+import { notifySplitParticipants, sendAppInvite } from "../../services/notificationService";
+import { useAppUsers } from "../../hooks/useAppUsers";
+import {
+  SPLIT_CONSUMPTION,
+  SPLIT_EVERYONE,
+  SPLIT_SELECTED,
+  getItemTotal,
+  getShareTotals,
+  getSharers,
+  toEditorItem,
+  toSavedItem,
+} from "../../utils/itemSplit";
 import { showToast } from "../../utils/toastService";
 import {
   ensureSelfInPeople,
@@ -35,15 +46,7 @@ import { useHardwareBack } from "../../hooks/useHardwareBack";
 import { goBackOrNavigate, resetToScreen } from "../../utils/navigationHelpers";
 
 function mapBillItemsForEditor(billItems = []) {
-  return billItems.map((item) => ({
-    id: item.id || Date.now().toString(),
-    name: item.name || "Item",
-    qty: Number(item.qty) || 0,
-    price: Number(item.price) || 0,
-    split:
-      item.split ||
-      (item.split_type === "equal" ? "equal" : "consumption"),
-  }));
+  return billItems.map(toEditorItem);
 }
 
 export default function BillDetailsScreen({ navigation,route }) {
@@ -60,6 +63,9 @@ export default function BillDetailsScreen({ navigation,route }) {
   const [billPromptName, setBillPromptName] = useState("");
   const [saving, setSaving] = useState(false);
   const [editHydrated, setEditHydrated] = useState(!isEditMode);
+  const { getStatus } = useAppUsers(
+    people.filter((person) => person.source !== "self").map((person) => person.phone)
+  );
 
   const handleLeaveDetails = useCallback(() => {
     goBackOrNavigate(navigation, { screen: returnScreen });
@@ -202,10 +208,25 @@ export default function BillDetailsScreen({ navigation,route }) {
     );
   };
 
-  const totalAmount = items.reduce(
-    (sum, item) => sum + item.qty * item.price,
-    0
-  );
+  const toggleSharer = (id, personId) => {
+    setItems((prev) =>
+      prev.map((item) => {
+        if (item.id !== id) {
+          return item;
+        }
+        const current = item.sharedWith || [];
+        return {
+          ...item,
+          sharedWith: current.includes(personId)
+            ? current.filter((entry) => entry !== personId)
+            : [...current, personId],
+        };
+      })
+    );
+  };
+
+  const totalAmount = items.reduce((sum, item) => sum + getItemTotal(item), 0);
+  const shareTotals = getShareTotals(items, people);
 
    const buildBillPayload = (creatorMobile = "", peopleList = people, existingMeta = null) => {
   const totalPeople = peopleList.length;
@@ -237,51 +258,7 @@ export default function BillDetailsScreen({ navigation,route }) {
             ? normalizeParticipantPhone(creatorMobile)
             : existingMeta?.creator_mobile,
         },
-    items: items.map(item => {
-      if (item.split === "equal") {
-        const perPersonQty = Number(
-          (item.qty / totalPeople).toFixed(2)
-        );
-
-        return {
-          id: item.id,
-          name: item.name,
-          qty: item.qty,
-          price: item.price,
-          total: item.qty * item.price,
-          split_type: "equal",
-
-          consumption: {
-            mode: "quantity",
-            consumers: peopleList.map(p => ({
-              person_id: p.id,
-              qty: perPersonQty,
-              unit_price: item.price,
-              amount: Number((perPersonQty * item.price).toFixed(2)),
-            })),
-          },
-        };
-      }
-
-      return {
-        id: item.id,
-        name: item.name,
-        qty: item.qty,
-        price: item.price,
-        total: item.qty * item.price,
-        split_type: "consumption",
-
-        consumption: {
-          mode: "quantity",
-          consumers: peopleList.map(p => ({
-              person_id: p.id,
-              qty: 0,
-              unit_price: item.price,
-              amount: 0,
-            })),
-        },
-      };
-    }),
+    items: items.map((item) => toSavedItem(item, peopleList)),
 
     created_at: existingMeta?.created_at || new Date().toISOString(),
   };
@@ -307,6 +284,14 @@ export default function BillDetailsScreen({ navigation,route }) {
 
     if (!items.length) {
       showToast("danger", "Add items", "Add at least one bill item");
+      return;
+    }
+
+    const unassigned = items.find(
+      (item) => item.split === SPLIT_SELECTED && !getSharers(item, peopleWithSelf).length
+    );
+    if (unassigned) {
+      showToast("danger", "Choose who shares", `Select at least one person for ${unassigned.name}`);
       return;
     }
 
@@ -374,7 +359,12 @@ export default function BillDetailsScreen({ navigation,route }) {
     }
   };
 
-  const renderItem = ({ item }) => (
+  const renderItem = ({ item }) => {
+    const sharers = getSharers(item, people);
+    const itemTotal = getItemTotal(item);
+    const perHead = sharers.length ? (itemTotal / sharers.length).toFixed(2) : "0.00";
+
+    return (
     <View style={styles.card}>
       <TextInput
             style={styles.standardinput}
@@ -416,31 +406,84 @@ export default function BillDetailsScreen({ navigation,route }) {
         <View style={styles.field}>
           <Text style={styles.fieldLabel}>Total</Text>
           <Text style={styles.total}>
-            ₹ {item.qty * item.price}
+            ₹ {itemTotal.toFixed(2)}
           </Text>
         </View>
       </View>
 
+      <Text style={styles.shareLabel}>Shared by</Text>
       <View style={styles.splitRow}>
         <SplitButton
           styles={styles}
-          label="Equally"
-          active={item.split === "equal"}
-          onPress={() => updateItem(item.id, "split", "equal")}
+          label="Everyone"
+          active={item.split === SPLIT_EVERYONE}
+          onPress={() => updateItem(item.id, "split", SPLIT_EVERYONE)}
         />
         <SplitButton
           styles={styles}
-          label="By Consumption"
-          active={item.split === "consumption"}
-          onPress={() => updateItem(item.id, "split", "consumption")}
+          label="Selected"
+          active={item.split === SPLIT_SELECTED}
+          onPress={() => updateItem(item.id, "split", SPLIT_SELECTED)}
+        />
+        <SplitButton
+          styles={styles}
+          label="By quantity"
+          active={item.split === SPLIT_CONSUMPTION}
+          onPress={() => updateItem(item.id, "split", SPLIT_CONSUMPTION)}
         />
       </View>
+
+      {item.split === SPLIT_SELECTED ? (
+        <View style={styles.sharerList}>
+          {people.map((person) => {
+            const selected = (item.sharedWith || []).includes(person.id);
+            const name = getPersonFullName(person) || "Unknown";
+            return (
+              <TouchableOpacity
+                key={person.id}
+                style={[styles.participantChip, selected ? styles.chip_self : styles.chip_open]}
+                onPress={() => toggleSharer(item.id, person.id)}
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: selected }}
+              >
+                <MaterialCommunityIcons
+                  name={selected ? "check-circle" : "checkbox-blank-circle-outline"}
+                  size={16}
+                  color={selected ? colors.primary : colors.muted}
+                  style={styles.sharerIcon}
+                />
+                <Text style={styles.chipName} numberOfLines={1}>
+                  {person.source === "self" ? `${name} (You)` : name}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      ) : null}
+
+      <Text style={styles.shareHint}>
+        {item.split === SPLIT_CONSUMPTION
+          ? "Each person's quantity is entered on Settle Bill after saving."
+          : sharers.length
+            ? `₹${perHead} each · ${sharers.length} of ${people.length} people`
+            : "Tap the people who shared this item."}
+      </Text>
     </View>
-  );
+    );
+  };
 
   return (
     <View style={styles.container}>
       <View style={[styles.statusBarFill, { height: insets.top }]} />
+      <FlatList
+        data={items}
+        extraData={people}
+        keyExtractor={item => item.id}
+        renderItem={renderItem}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ paddingBottom: 120 }}
+        ListHeaderComponent={
+      <>
       <View style={styles.header}>
         <View style={{ flexDirection: "row", alignItems: "center", width: "100%" }}>
           <View style={{ flex: 1 }}>
@@ -505,10 +548,18 @@ export default function BillDetailsScreen({ navigation,route }) {
               const fullName = getPersonFullName(item) || "Unknown";
               const label =
                 item.source === "self" ? `${fullName} (You)` : fullName;
+              const isGuest = item.source !== "self" && getStatus(item.phone) === "guest";
+              const share = shareTotals[item.id] || 0;
 
               return (
-                <View
+                <TouchableOpacity
                   key={item.id}
+                  disabled={!isGuest}
+                  activeOpacity={0.7}
+                  accessibilityLabel={isGuest ? `Invite ${fullName} to AllSplit` : label}
+                  onPress={() =>
+                    sendAppInvite({ person: item, splitName: split_name, amount: share })
+                  }
                   style={[
                     styles.participantChip,
                     item.source === "self"
@@ -524,21 +575,24 @@ export default function BillDetailsScreen({ navigation,route }) {
                         : styles.dot_open,
                     ]}
                   />
-                  <Text style={styles.chipName} numberOfLines={1}>
-                    {label}
-                  </Text>
-                </View>
+                  <View style={styles.chipBody}>
+                    <Text style={styles.chipName} numberOfLines={1}>
+                      {label}
+                    </Text>
+                    <Text style={styles.chipMeta} numberOfLines={1}>
+                      ₹{share.toFixed(2)}
+                      {isGuest ? <Text style={styles.chipInvite}> · Invite</Text> : null}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
               );
             })}
           </ScrollView>
         </View>
       </View>
 
-      <FlatList
-        data={items}
-        keyExtractor={item => item.id}
-        renderItem={renderItem}
-        contentContainerStyle={{ paddingBottom: 120 }}
+      </>
+        }
       />
 
       <TouchableOpacity

@@ -20,6 +20,33 @@ export const addnewcontact = async (formData) => {
   return data;
 };
 
+const LOOKUP_BATCH_SIZE = 500;
+
+/**
+ * Look up which phones belong to AllSplit users.
+ * Returns a map keyed by normalized phone, or null when the lookup failed.
+ */
+export const lookupAppUsers = async (phones = []) => {
+  const unique = [...new Set(phones.map((phone) => normalizeParticipantPhone(phone)))].filter(
+    Boolean
+  );
+  const users = {};
+
+  for (let start = 0; start < unique.length; start += LOOKUP_BATCH_SIZE) {
+    const data = await apiPost("/lookup-app-users", {
+      phones: unique.slice(start, start + LOOKUP_BATCH_SIZE),
+    });
+    if (!data.success) {
+      return null;
+    }
+    (data.users || []).forEach((user) => {
+      users[normalizeParticipantPhone(user.phone)] = user;
+    });
+  }
+
+  return users;
+};
+
 export const ensureSelfSavedContact = async (phone, firstname = "Self", lastname = "") => {
   const normalized = normalizeParticipantPhone(phone);
   if (!normalized) {

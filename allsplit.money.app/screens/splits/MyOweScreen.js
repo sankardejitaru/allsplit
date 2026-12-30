@@ -83,18 +83,11 @@ export default function MyOweScreen({ navigation, route }) {
       getUserMobile().then(setUserMobileState);
       fetchSplits();
 
-      if (route.params?.startSplitType) {
-        const splitType = route.params.startSplitType;
-        navigation.setParams({ startSplitType: undefined, openNewSplit: undefined });
-        buildPayload(splitType);
-        return;
-      }
-
       if (route.params?.openNewSplit) {
         navigation.setParams({ openNewSplit: undefined });
         setShowOptions(true);
       }
-    }, [route.params?.openNewSplit, route.params?.startSplitType])
+    }, [route.params?.openNewSplit])
   );
 
   const onRefresh = () => {

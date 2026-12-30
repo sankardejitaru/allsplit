@@ -1,7 +1,7 @@
 import { apiMultipart } from "./apiClient";
-import { buildScanFormData, prepareBillImage } from "../utils/billImageUtils";
+import { buildScanUpload, prepareBillImage } from "../utils/billImageUtils";
 
-const SCAN_ENDPOINTS = ["/textract/scan", "/ocr/scan-bill"];
+const SCAN_ENDPOINTS = ["/gemini/scan"];
 
 function toNumber(value, fallback = 0) {
   const parsed = Number(value);
@@ -91,17 +91,52 @@ function normalizeScanResponse(data) {
   };
 }
 
-async function postBillScan(path, imageUri) {
-  return apiMultipart(path, buildScanFormData(imageUri));
+/** Tax and extra charges become their own lines so shares cover the full bill. */
+export function buildChargeItems(parseMeta, items = []) {
+  if (!parseMeta || !items.length) {
+    return [];
+  }
+
+  const charges = [
+    { name: "Tax", amount: toNumber(parseMeta.tax) },
+    { name: "Service & other charges", amount: toNumber(parseMeta.service_charge) },
+  ].filter((charge) => charge.amount > 0);
+
+  const itemsTotal = items.reduce((sum, item) => sum + item.amount, 0);
+  const chargesTotal = charges.reduce((sum, charge) => sum + charge.amount, 0);
+  const billTotal = toNumber(parseMeta.total);
+  const discount = toNumber(parseMeta.discount);
+
+  // Skip charges when item prices already add up to the bill total.
+  if (billTotal > 0 && chargesTotal > 0) {
+    const withCharges = Math.abs(itemsTotal + chargesTotal - discount - billTotal);
+    const withoutCharges = Math.abs(itemsTotal - discount - billTotal);
+    if (withoutCharges < withCharges) {
+      return [];
+    }
+  }
+
+  return charges.map(({ name, amount }) => ({
+    name,
+    qty: 1,
+    rate: amount,
+    amount,
+    price: amount,
+  }));
+}
+
+async function postBillScan(path, image) {
+  const { body, headers } = buildScanUpload(image);
+  return apiMultipart(path, body, { headers });
 }
 
 export const SendBillScan = async (imageUri) => {
-  const preparedUri = await prepareBillImage(imageUri);
+  const image = await prepareBillImage(imageUri);
   let lastError = "Bill scan failed";
   let lastParseMeta = null;
 
   for (const path of SCAN_ENDPOINTS) {
-    const data = await postBillScan(path, preparedUri);
+    const data = await postBillScan(path, image);
     const normalized = normalizeScanResponse(data);
 
     if (normalized.parse_meta) {

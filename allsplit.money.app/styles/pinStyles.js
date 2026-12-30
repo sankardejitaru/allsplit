@@ -95,25 +95,6 @@ export function createSetPinScreenStyles(colors) {
     color: colors.textMuted,
     marginBottom: 8,
   },
-  biometricRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    marginTop: 8,
-    marginBottom: 20,
-    padding: 12,
-    borderRadius: 12,
-    backgroundColor: colors.backgroundAlt,
-  },
-  biometricTitle: {
-    fontWeight: "600",
-    color: colors.text,
-    marginBottom: 4,
-  },
-  biometricHint: {
-    fontSize: 12,
-    color: colors.textMuted,
-    lineHeight: 18,
-  },
   });
 }
 
@@ -123,22 +104,6 @@ export function createPinLoginScreenStyles(colors) {
     color: colors.primary,
     fontWeight: "600",
     fontSize: 14,
-  },
-  biometricButton: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 1,
-    borderColor: colors.primary,
-    borderRadius: 12,
-    paddingVertical: 12,
-    marginBottom: 16,
-    backgroundColor: colors.lightGreen,
-  },
-  biometricButtonText: {
-    marginLeft: 8,
-    color: colors.primaryDark,
-    fontWeight: "700",
   },
   });
 }

@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from app.api.deps import get_actor_mobile, require_auth
 from app.core.database import split_collection, users_collection
+from app.services.contact_service import find_app_users
 from app.services.device_service import find_user_by_device
 from app.schemas.split import (
     CloseBillRequest,
@@ -649,7 +650,12 @@ def mark_settled(
             detail="Creator cannot mark their own share as settled",
         )
 
-    if target_person.get("status") != "closed":
+    # Guests without an AllSplit account cannot close their own share.
+    is_open_guest = target_person.get("status") != "closed" and not find_app_users(
+        [target_person.get("phone") or ""]
+    )
+
+    if target_person.get("status") != "closed" and not is_open_guest:
         audit_event(
             action="split.mark_settled",
             category="split",
@@ -679,15 +685,18 @@ def mark_settled(
         raise HTTPException(status_code=400, detail="Participant is already settled")
 
     now = datetime.utcnow()
+    settled_fields = {
+        "people.$[person].settlement": "settled",
+        "people.$[person].settled_at": now,
+        "people.$[person].settled_by": actor_mobile,
+    }
+    if is_open_guest:
+        settled_fields["people.$[person].status"] = "closed"
+        settled_fields["people.$[person].closed_at"] = now
+
     split_collection.update_one(
         query,
-        {
-            "$set": {
-                "people.$[person].settlement": "settled",
-                "people.$[person].settled_at": now,
-                "people.$[person].settled_by": actor_mobile,
-            }
-        },
+        {"$set": settled_fields},
         array_filters=[{"person.id": {"$eq": update.person_id}}],
     )
 

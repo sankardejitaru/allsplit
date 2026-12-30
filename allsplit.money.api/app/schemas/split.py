@@ -52,8 +52,12 @@ class UpdatePriceRequest(BaseModel):
 
 class ContactCreateRequest(BaseModel):
     firstname: str
-    lastname: str
+    lastname: str = ""
     phone: str
+
+
+class AppUserLookupRequest(BaseModel):
+    phones: List[str] = Field(default_factory=list, max_length=500)
 
 
 class ContactEnsureRequest(BaseModel):

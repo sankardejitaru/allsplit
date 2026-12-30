@@ -1,7 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { apiPost } from "./apiClient";
 import { clearUserSession } from "../utils/userIdentity";
-import { clearStoredPin } from "../utils/biometricAuth";
 
 const ACCESS_TOKEN_KEY = "AccessToken";
 
@@ -18,7 +17,7 @@ export const clearAccessToken = async () => {
 };
 
 export const logout = async () => {
-  await Promise.all([clearAccessToken(), clearUserSession(), clearStoredPin()]);
+  await Promise.all([clearAccessToken(), clearUserSession()]);
 };
 
 export const unlinkDevice = async (deviceId) => {

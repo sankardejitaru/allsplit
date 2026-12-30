@@ -191,18 +191,50 @@ export function createBillDetailsStyles(colors) {
     paddingVertical: 8,
     textAlign: "center",
     fontWeight: "600",
+    color: colors.textDark,
+  },
+  shareLabel: {
+    fontSize: 12,
+    color: colors.textMuted,
+    marginTop: 16,
+    marginBottom: 8,
   },
   splitRow: {
     flexDirection: "row",
-    marginTop: 16,
+    flexWrap: "wrap",
+    gap: 8,
   },
   splitBtn: {
-    paddingVertical: 10,
-    paddingHorizontal: 16,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
     borderRadius: 12,
     borderWidth: 1,
     borderColor: colors.border,
-    marginRight: 12,
+  },
+  sharerList: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+    marginTop: 12,
+  },
+  sharerIcon: {
+    marginRight: 6,
+  },
+  shareHint: {
+    fontSize: 12,
+    color: colors.textMuted,
+    marginTop: 10,
+  },
+  chipBody: {
+    flexShrink: 1,
+  },
+  chipMeta: {
+    fontSize: 11,
+    color: colors.textMuted,
+  },
+  chipInvite: {
+    color: colors.primary,
+    fontWeight: "700",
   },
   splitBtnActive: {
     borderColor: colors.primary,

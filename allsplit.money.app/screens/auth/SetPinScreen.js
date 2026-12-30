@@ -1,10 +1,9 @@
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import {
   View,
   Text,
   TextInput,
   TouchableOpacity,
-  Switch,
 } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import DeviceInfo from "react-native-device-info";
@@ -13,31 +12,18 @@ import { loginWithPin, SetMyPin } from "../../services/authService";
 import { ensureSelfSavedContact } from "../../services/contactService";
 import { createPinStyles, createSetPinScreenStyles } from "../../styles";
 import { useThemedStyles } from "../../hooks/useThemedStyles";
-import { useAppTheme } from "../../context/ThemeContext";
 import { showToast } from "../../utils/toastService";
 import { getUserMobile } from "../../utils/userIdentity";
-import {
-  isBiometricAvailable,
-  setBiometricPreference,
-  storePinForBiometric,
-} from "../../utils/biometricAuth";
 
 export default function SetPinScreen({ navigation, route }) {
   const styles = useThemedStyles(createPinStyles);
   const localStyles = useThemedStyles(createSetPinScreenStyles);
-  const { colors } = useAppTheme();
   const fromRegistration = route?.params?.fromRegistration;
   const [pin, setPin] = useState(["", "", "", ""]);
   const [confirmPin, setConfirmPin] = useState(["", "", "", ""]);
   const [loading, setLoading] = useState(false);
-  const [useBiometric, setUseBiometric] = useState(false);
-  const [biometricReady, setBiometricReady] = useState(false);
   const inputs = [];
   const confirmInputs = [];
-
-  useEffect(() => {
-    isBiometricAvailable().then(setBiometricReady);
-  }, []);
 
   const handleChange = (text, index, setter, current, fieldInputs, maxIndex) => {
     const next = [...current];
@@ -78,13 +64,6 @@ export default function SetPinScreen({ navigation, route }) {
       if (!res?.success) {
         showToast("danger", "Could not save PIN", res.message || "Try again");
         return;
-      }
-
-      if (useBiometric && biometricReady) {
-        await storePinForBiometric(pinValue);
-        await setBiometricPreference(true);
-      } else {
-        await setBiometricPreference(false);
       }
 
       const loginRes = await loginWithPin(payload);
@@ -150,23 +129,6 @@ export default function SetPinScreen({ navigation, route }) {
           />
         ))}
       </View>
-
-      {biometricReady ? (
-        <View style={localStyles.biometricRow}>
-          <View style={{ flex: 1 }}>
-            <Text style={localStyles.biometricTitle}>Use device unlock</Text>
-            <Text style={localStyles.biometricHint}>
-              Sign in faster with fingerprint or face ID
-            </Text>
-          </View>
-          <Switch
-            value={useBiometric}
-            onValueChange={setUseBiometric}
-            trackColor={{ false: "#d1d5db", true: "#86efac" }}
-            thumbColor={useBiometric ? colors.primary : colors.backgroundAlt}
-          />
-        </View>
-      ) : null}
 
       <TouchableOpacity
         style={[styles.button, (!pinComplete || loading) && { opacity: 0.5 }]}

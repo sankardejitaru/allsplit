@@ -17,6 +17,7 @@ import { goBackOrNavigate } from "../../utils/navigationHelpers";
 import { useHardwareBack } from "../../hooks/useHardwareBack";
 import { showToast } from "../../utils/toastService";
 import { createContactInvite } from "../../services/contactService";
+import { sendAppInvite } from "../../services/notificationService";
 import {
   formatDisplayMobile,
   getUserDisplayName,
@@ -155,12 +156,15 @@ export default function InviteQrScreen({ navigation }) {
           )}
         </View>
 
+        <TouchableOpacity style={styles.shareBtn} onPress={() => sendAppInvite()}>
+          <Text style={styles.shareText}>Invite someone to join AllSplit</Text>
+        </TouchableOpacity>
         <TouchableOpacity
-          style={styles.shareBtn}
+          style={styles.secondaryBtn}
           onPress={handleShare}
           disabled={loading || !deeplink}
         >
-          <Text style={styles.shareText}>Share invite</Text>
+          <Text style={styles.secondaryText}>Share contact link</Text>
         </TouchableOpacity>
         <Text style={styles.hint}>
           On Choose people, tap the QR icon to scan someone else&apos;s invite.

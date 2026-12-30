@@ -7,7 +7,7 @@ import {
 } from "react-native";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { launchImageLibrary } from "react-native-image-picker";
-import { SendBillScan } from "../../services/billService";
+import { SendBillScan, buildChargeItems } from "../../services/billService";
 import { createBillStyles } from "../../styles";
 import { useThemedStyles } from "../../hooks/useThemedStyles";
 import { useBrandStatusBar } from "../../hooks/useBrandStatusBar";
@@ -28,6 +28,7 @@ export default function BillScanScreen({ navigation, route }) {
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(false);
   const [scanFinished, setScanFinished] = useState(false);
+  const [merchant, setMerchant] = useState("");
 
   const handleCancel = useCallback(() => {
     goBackOrNavigate(navigation, { screen: "MyOwe" });
@@ -70,9 +71,9 @@ export default function BillScanScreen({ navigation, route }) {
     navigation.replace("Details", {
       selectedPeople: [],
       Items: items,
-      split_name: splitData.split_name,
+      split_name: splitData.split_name || merchant,
     });
-  }, [photo, loading, scanFinished, items, navigation, splitData.split_name]);
+  }, [photo, loading, scanFinished, items, navigation, splitData.split_name, merchant]);
 
   const choosePhoto = () => {
     launchImageLibrary({ mediaType: "photo" }, (response) => {
@@ -120,7 +121,9 @@ export default function BillScanScreen({ navigation, route }) {
       const data = await SendBillScan(imageUri);
 
       if (data?.success && data.items?.length) {
-        const mappedItems = data.items.map((entry, index) => ({
+        const scanned = [...data.items, ...buildChargeItems(data.parse_meta, data.items)];
+        setMerchant(String(data.parse_meta?.merchant || "").slice(0, 80));
+        const mappedItems = scanned.map((entry, index) => ({
           id: index.toString(),
           name: entry.name,
           price: entry.rate ?? entry.price ?? 0,
@@ -134,10 +137,13 @@ export default function BillScanScreen({ navigation, route }) {
           console.log("AllSplit scan meta:", data.parse_meta);
         }
 
+        const discount = Number(data.parse_meta?.discount) || 0;
         showToast(
           "success",
           "Bill scanned",
-          data.message || `${mappedItems.length} items detected`
+          discount > 0
+            ? `Bill has a ₹${discount.toFixed(2)} discount. Adjust prices if needed.`
+            : data.message || `${mappedItems.length} items detected`
         );
       } else {
         showToast(
@@ -175,9 +181,16 @@ export default function BillScanScreen({ navigation, route }) {
             <TouchableOpacity style={styles.captureBtn} onPress={takePicture}>
               <Ionicons name="camera" size={24} color="#fff" />
             </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.galleryBtn}
+              onPress={choosePhoto}
+              accessibilityLabel="Upload bill from gallery"
+            >
+              <Ionicons name="images-outline" size={22} color="#fff" />
+            </TouchableOpacity>
           </>
         ) : loading ? (
-          <BillScannerScreen photo={photo} embedded />
+          <BillScannerScreen photo={photo} />
         ) : null}
       </View>
     </SafeAreaView>

@@ -85,7 +85,7 @@ export const canCreatorReopenShare = (split, userMobile, person) => {
   return person.status === "closed";
 };
 
-export const canCreatorMarkReceived = (split, userMobile, person) => {
+export const canCreatorMarkReceived = (split, userMobile, person, isGuest = false) => {
   if (!isSplitCreator(split, userMobile) || !person) {
     return false;
   }
@@ -94,7 +94,9 @@ export const canCreatorMarkReceived = (split, userMobile, person) => {
     return false;
   }
 
-  return getPersonSettlement(person) === "pending";
+  const settlement = getPersonSettlement(person);
+  // Guests without an account can't close their own share.
+  return settlement === "pending" || (isGuest && settlement === "open");
 };
 
 export const canCreatorEditBill = (split, userMobile) => {

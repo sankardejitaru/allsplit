@@ -30,6 +30,8 @@ import { goBackOrNavigate, resetToScreen } from "../../utils/navigationHelpers";
 import Ionicons from "react-native-vector-icons/Ionicons";
 import { useAppTheme } from "../../context/ThemeContext";
 import { getContactInitials, getPersonFullName } from "../../utils/phoneUtils";
+import { useAppUsers } from "../../hooks/useAppUsers";
+import { sendAppInvite } from "../../services/notificationService";
 
 function isConsumptionItem(item) {
   return !item?.split_type || item.split_type === "consumption";
@@ -80,6 +82,9 @@ export default function SettleBillScreen({ route, navigation }) {
   const isBillCreator = useMemo(
     () => isSplitCreator(billData, userMobile),
     [billData, userMobile]
+  );
+  const { getStatus: getAppStatus } = useAppUsers(
+    isBillCreator ? (billData?.people ?? []).map((person) => person.phone) : []
   );
   const canShowCloseButton = useMemo(() => {
     if (!myPersonId || isClosed) {
@@ -193,7 +198,9 @@ export default function SettleBillScreen({ route, navigation }) {
               person_id: person.id,
               qty,
               unit_price: item.price,
-              amount: qty * item.price,
+              amount: isConsumptionItem(item)
+                ? qty * item.price
+                : Number(existing?.amount) || 0,
             };
           }),
         },
@@ -611,7 +618,13 @@ export default function SettleBillScreen({ route, navigation }) {
               const statusKey = participantStatusStyle(person);
               const wasReopened = isShareReopened(person);
               const canReopen = canCreatorReopenShare(billData, userMobile, person);
-              const canMarkReceived = canCreatorMarkReceived(billData, userMobile, person);
+              const isGuest = getAppStatus(person.phone) === "guest";
+              const canMarkReceived = canCreatorMarkReceived(
+                billData,
+                userMobile,
+                person,
+                isGuest
+              );
               const isReopening = reopeningShare && reopenPerson?.id === person.id;
               const isReceiving = markingReceived && receivePerson?.id === person.id;
               const actionBusy = reopeningShare || markingReceived;
@@ -636,6 +649,27 @@ export default function SettleBillScreen({ route, navigation }) {
                   </Text>
                   {wasReopened ? (
                     <Text style={styles.chipReopenedTag}>Reopened</Text>
+                  ) : null}
+                  {isGuest ? (
+                    <TouchableOpacity
+                      style={styles.chipActionBtn}
+                      activeOpacity={0.7}
+                      onPress={() =>
+                        sendAppInvite({
+                          person,
+                          splitName: billData.split_name,
+                          amount:
+                            statusKey === "settled"
+                              ? 0
+                              : getPersonOweForSplit(billData, person.id),
+                        })
+                      }
+                      hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Invite ${getPersonFullName(person)} to AllSplit`}
+                    >
+                      <Ionicons name="paper-plane-outline" size={14} color={colors.primary} />
+                    </TouchableOpacity>
                   ) : null}
                   {canMarkReceived ? (
                     <TouchableOpacity
@@ -770,7 +804,15 @@ export default function SettleBillScreen({ route, navigation }) {
               </View>
             </View>
 
-            {item.consumption.consumers.map((consumer) => {
+            {item.consumption.consumers
+              .filter(
+                (consumer) =>
+                  item.split_type !== "shared" ||
+                  (item.shared_with
+                    ? item.shared_with.includes(consumer.person_id)
+                    : consumer.qty > 0)
+              )
+              .map((consumer) => {
               const person = billData.people.find(
                 (participant) => participant.id === consumer.person_id
               );
@@ -822,7 +864,7 @@ export default function SettleBillScreen({ route, navigation }) {
                             isYou && styles.qtyPillTextYou,
                           ]}
                         >
-                          {consumer.qty ?? 0}
+                          {Number(Number(consumer.qty ?? 0).toFixed(2))}
                         </Text>
                       </View>
                     )}

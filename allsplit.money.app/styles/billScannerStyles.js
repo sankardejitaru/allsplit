@@ -2,10 +2,6 @@ import { StyleSheet } from "react-native";
 
 export function createBillScannerStyles(colors) {
   return StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: colors.background,
-  },
   container: {
     flex: 1,
     backgroundColor: colors.background,

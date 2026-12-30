@@ -2,9 +2,10 @@ import { Platform } from "react-native";
 import Constants from "expo-constants";
 
 /** API host or full base URL (no trailing slash). */
-/* const LOCAL_DEV_IP = "http://192.168.10.110:8000"; */
-const LOCAL_DEV_IP = "https://mobileapi.allsplit.money";
-const API_PORT = 443;
+const PRODUCTION_API_URL = "https://mobileapi.allsplit.money";
+/* To use production in dev, set LOCAL_DEV_IP = PRODUCTION_API_URL. */
+const LOCAL_DEV_IP = __DEV__ ? "http://192.168.1.14:8000" : PRODUCTION_API_URL;
+const API_PORT = 8000;
 
 function isFullUrl(value) {
   return /^https?:\/\//i.test(value);
@@ -34,6 +35,10 @@ function buildDefaultApiBaseUrl() {
 
 export const API_BASE_URL =
   process.env.EXPO_PUBLIC_API_URL?.replace(/\/$/, "") ?? buildDefaultApiBaseUrl();
+
+/** Public link included in invites sent to people who don't use AllSplit yet. */
+export const APP_INVITE_URL =
+  process.env.EXPO_PUBLIC_INVITE_URL || "https://mobileapi.allsplit.money";
 
 /** Client-side notification flags — mirror API env when providers are wired. */
 export const FEATURE_FLAGS = {

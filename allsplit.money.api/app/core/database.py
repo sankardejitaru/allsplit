@@ -8,7 +8,6 @@ db = client[settings.mongodb_db_name]
 
 users_collection = db["users"]
 otp_collection = db["otp"]
-bills_collection = db["bills"]
 split_collection = db["bill_splits"]
 people_collection = db["people"]
 contact_invites_collection = db["contact_invites"]

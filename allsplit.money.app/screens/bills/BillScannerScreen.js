@@ -9,7 +9,6 @@ import {
   Easing,
 } from "react-native";
 import Ionicons from "react-native-vector-icons/Ionicons";
-import { SafeAreaView } from "react-native-safe-area-context";
 import { createBillScannerStyles } from "../../styles";
 import { useThemedStyles } from "../../hooks/useThemedStyles";
 import { useAppTheme } from "../../context/ThemeContext";
@@ -29,7 +28,7 @@ function CornerBracket({ cornerStyle, style }) {
   return <View style={[cornerStyle, style]} />;
 }
 
-export default function BillScannerScreen({ photo, embedded = false }) {
+export default function BillScannerScreen({ photo }) {
   const styles = useThemedStyles(createBillScannerStyles);
   const { colors } = useAppTheme();
   const scanAnim = useRef(new Animated.Value(0)).current;
@@ -183,13 +182,5 @@ export default function BillScannerScreen({ photo, embedded = false }) {
     </Animated.View>
   );
 
-  if (embedded) {
-    return content;
-  }
-
-  return (
-    <SafeAreaView style={styles.safeArea} edges={["top", "bottom"]}>
-      {content}
-    </SafeAreaView>
-  );
+  return content;
 }

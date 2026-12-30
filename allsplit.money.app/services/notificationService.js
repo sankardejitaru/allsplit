@@ -1,7 +1,8 @@
-import { Linking } from "react-native";
-import { FEATURE_FLAGS } from "../constants/config";
+import { Linking, Share } from "react-native";
+import { APP_INVITE_URL, FEATURE_FLAGS } from "../constants/config";
 import { showToast } from "../utils/toastService";
 import { getPersonFullName } from "../utils/phoneUtils";
+import { getUserFirstname, getUserLastname } from "../utils/userIdentity";
 
 function buildInviteMessage({ splitName, totalAmount, creatorName }) {
   const amountText =
@@ -33,6 +34,39 @@ async function openWhatsAppMessage(phone, message) {
     return true;
   } catch (error) {
     console.log("WhatsApp open failed:", phone, error);
+    return false;
+  }
+}
+
+/**
+ * Invite someone to join AllSplit. Opens WhatsApp for a known number,
+ * otherwise falls back to the system share sheet.
+ */
+export async function sendAppInvite({ person, splitName, amount } = {}) {
+  const [firstname, lastname] = await Promise.all([getUserFirstname(), getUserLastname()]);
+  const inviter = `${firstname} ${lastname}`.trim();
+  const name = getPersonFullName(person);
+
+  const greeting = name ? `Hi ${name}! ` : "Hi! ";
+  const intro = inviter
+    ? `${inviter} invited you to join AllSplit.`
+    : "Join me on AllSplit.";
+  let context = " We can split bills and settle up easily.";
+  if (splitName) {
+    const share = amount > 0 ? ` Your share is ₹${Number(amount).toFixed(2)}.` : "";
+    context = ` You're on the bill "${splitName}".${share} Sign up with this phone number to see it.`;
+  }
+  const message = `${greeting}${intro}${context} ${APP_INVITE_URL}`;
+
+  if (person?.phone && (await openWhatsAppMessage(person.phone, message))) {
+    return true;
+  }
+
+  try {
+    await Share.share({ message });
+    return true;
+  } catch (error) {
+    showToast("danger", "Could not send invite", "Try again");
     return false;
   }
 }
