@@ -37,6 +37,13 @@ jobs:
         run: |
           echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 --decode > allsplit.money.app/android/app/keystore.jks
 
+      - name: Set Android version code
+        run: |
+          VERSION_CODE=$(( ${{ github.run_number }} + 1 ))
+          sed -i "s/versionCode [0-9][0-9]*/versionCode ${VERSION_CODE}/" allsplit.money.app/android/app/build.gradle
+          echo "Using versionCode ${VERSION_CODE}"
+          grep versionCode allsplit.money.app/android/app/build.gradle
+
       - name: Build Signed AAB
         run: ./gradlew bundleRelease
         working-directory: allsplit.money.app/android
