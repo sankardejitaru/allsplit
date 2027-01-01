@@ -1,14 +1,16 @@
-name: Android Build
+
+name: Android Build - AAB
 
 on:
   push:
     branches:
       - cleanup-architecture
-  workflow_dispatch:   # allows manual trigger from Actions tab
+  workflow_dispatch:
 
 jobs:
   build-android:
     runs-on: ubuntu-24.04
+
     steps:
       - name: Checkout repo
         uses: actions/checkout@v4
@@ -32,18 +34,21 @@ jobs:
         run: chmod +x allsplit.money.app/android/gradlew
 
       - name: Decode Keystore
-        run: echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 --decode > allsplit.money.app/android/app/keystore.jks
+        run: |
+          echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 --decode > allsplit.money.app/android/app/keystore.jks
 
-      - name: Build Signed APK
-        run: ./gradlew assembleRelease
+      - name: Build Signed AAB
+        run: ./gradlew bundleRelease
         working-directory: allsplit.money.app/android
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
 
-      - name: Upload APK artifact
+      - name: Upload AAB artifact
         uses: actions/upload-artifact@v4
         with:
-          name: signed-apk
-          path: allsplit.money.app/android/app/build/outputs/apk/release/*.apk
+          name: signed-aab
+          path: allsplit.money.app/android/app/build/outputs/bundle/release/*.aab
+          if-no-files-found: error
+          retention-days: 14
