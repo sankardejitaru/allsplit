@@ -7,7 +7,7 @@ import {
 } from "react-native";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { launchImageLibrary } from "react-native-image-picker";
-import { SendBillScan, buildChargeItems } from "../../services/billService";
+import { SendBillScan, extractBillCharges, emptyBillCharges } from "../../services/billService";
 import { createBillStyles } from "../../styles";
 import { useThemedStyles } from "../../hooks/useThemedStyles";
 import { useBrandStatusBar } from "../../hooks/useBrandStatusBar";
@@ -26,6 +26,7 @@ export default function BillScanScreen({ navigation, route }) {
   const [permission, requestPermission] = useCameraPermissions();
   const [photo, setPhoto] = useState(null);
   const [items, setItems] = useState([]);
+  const [charges, setCharges] = useState(emptyBillCharges());
   const [loading, setLoading] = useState(false);
   const [scanFinished, setScanFinished] = useState(false);
   const [merchant, setMerchant] = useState("");
@@ -50,12 +51,17 @@ export default function BillScanScreen({ navigation, route }) {
     split_name: "",
   };
 
+  const resetScan = () => {
+    setPhoto(null);
+    setItems([]);
+    setCharges(emptyBillCharges());
+    setMerchant("");
+    setScanFinished(false);
+    hasNavigatedRef.current = false;
+  };
+
   useEffect(() => {
-    if (splitData.type === "manual") {
-      setPhoto("NA");
-      setLoading(false);
-      setScanFinished(true);
-    } else if (splitData.type === "upload") {
+    if (splitData.type === "upload") {
       choosePhoto();
     } else {
       setPhoto(null);
@@ -63,7 +69,7 @@ export default function BillScanScreen({ navigation, route }) {
   }, [splitData.type]);
 
   useEffect(() => {
-    if (!photo || loading || !scanFinished || hasNavigatedRef.current) {
+    if (!photo || loading || !scanFinished || hasNavigatedRef.current || !items.length) {
       return;
     }
 
@@ -71,9 +77,11 @@ export default function BillScanScreen({ navigation, route }) {
     navigation.replace("Details", {
       selectedPeople: [],
       Items: items,
+      billCharges: charges,
       split_name: splitData.split_name || merchant,
+      merchant,
     });
-  }, [photo, loading, scanFinished, items, navigation, splitData.split_name, merchant]);
+  }, [photo, loading, scanFinished, items, charges, navigation, splitData.split_name, merchant]);
 
   const choosePhoto = () => {
     launchImageLibrary({ mediaType: "photo" }, (response) => {
@@ -121,9 +129,8 @@ export default function BillScanScreen({ navigation, route }) {
       const data = await SendBillScan(imageUri);
 
       if (data?.success && data.items?.length) {
-        const scanned = [...data.items, ...buildChargeItems(data.parse_meta, data.items)];
         setMerchant(String(data.parse_meta?.merchant || "").slice(0, 80));
-        const mappedItems = scanned.map((entry, index) => ({
+        const mappedItems = data.items.map((entry, index) => ({
           id: index.toString(),
           name: entry.name,
           price: entry.rate ?? entry.price ?? 0,
@@ -132,29 +139,29 @@ export default function BillScanScreen({ navigation, route }) {
           split: "equal",
         }));
         setItems(mappedItems);
+        setCharges(extractBillCharges(data.parse_meta, data.items));
 
         if (__DEV__ && data.parse_meta) {
           console.log("AllSplit scan meta:", data.parse_meta);
         }
 
-        const discount = Number(data.parse_meta?.discount) || 0;
         showToast(
           "success",
           "Bill scanned",
-          discount > 0
-            ? `Bill has a ₹${discount.toFixed(2)} discount. Adjust prices if needed.`
-            : data.message || `${mappedItems.length} items detected`
+          data.message || `${mappedItems.length} items detected`
         );
       } else {
         showToast(
           "danger",
           "Could not read bill",
-          data?.message || "Try a clearer photo or add items manually"
+          data?.message || "Try a clearer photo or upload again"
         );
+        resetScan();
       }
     } catch (err) {
       console.log("AllSplit API Error:", err);
-      showToast("danger", "WARNING!", "Bill scan failed");
+      showToast("danger", "Could not read bill", "Try a clearer photo or upload again");
+      resetScan();
     } finally {
       setLoading(false);
       setScanFinished(true);

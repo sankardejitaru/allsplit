@@ -69,6 +69,7 @@ export default function SelectPeopleScreen({ navigation, route }) {
   );
   const [splitName] = useState(route.params?.split_name || "");
   const [items] = useState(route.params?.Items || []);
+  const [billCharges] = useState(route.params?.billCharges || null);
   const [selfPerson, setSelfPerson] = useState(null);
   const {
     getStatus: getAppStatus,
@@ -88,6 +89,7 @@ export default function SelectPeopleScreen({ navigation, route }) {
       selectedPeople: peopleList,
       Items: items,
       split_name: splitName,
+      ...(billCharges ? { billCharges } : {}),
       ...(editMode
         ? {
             mode: "edit",
@@ -97,7 +99,7 @@ export default function SelectPeopleScreen({ navigation, route }) {
           }
         : {}),
     }),
-    [items, splitName, editMode, editBillId, editBill, returnScreen]
+    [items, splitName, billCharges, editMode, editBillId, editBill, returnScreen]
   );
 
   useEffect(() => {
@@ -501,6 +503,7 @@ export default function SelectPeopleScreen({ navigation, route }) {
                 selectedPeople,
                 Items: items,
                 split_name: splitName,
+                ...(billCharges ? { billCharges } : {}),
                 ...(editMode
                   ? {
                       mode: "edit",

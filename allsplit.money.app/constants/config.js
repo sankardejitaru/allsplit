@@ -4,7 +4,7 @@ import Constants from "expo-constants";
 /** API host or full base URL (no trailing slash). */
 const PRODUCTION_API_URL = "https://mobileapi.allsplit.money";
 /* To use production in dev, set LOCAL_DEV_IP = PRODUCTION_API_URL. */
-const LOCAL_DEV_IP = __DEV__ ? "http://192.168.1.14:8000" : PRODUCTION_API_URL;
+const LOCAL_DEV_IP = __DEV__ ? "http://192.168.10.110:8000" : PRODUCTION_API_URL;
 const API_PORT = 8000;
 
 function isFullUrl(value) {

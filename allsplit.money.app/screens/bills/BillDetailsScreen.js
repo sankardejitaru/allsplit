@@ -13,6 +13,12 @@ import { MyOweAdd, updateSplit } from "../../services/splitService";
 import { notifySplitParticipants, sendAppInvite } from "../../services/notificationService";
 import { useAppUsers } from "../../hooks/useAppUsers";
 import {
+  chargesToSplitItems,
+  emptyBillCharges,
+  hasBillCharges,
+  splitChargeItems,
+} from "../../services/billService";
+import {
   SPLIT_CONSUMPTION,
   SPLIT_EVERYONE,
   SPLIT_SELECTED,
@@ -45,8 +51,25 @@ import { useBrandStatusBar } from "../../hooks/useBrandStatusBar";
 import { useHardwareBack } from "../../hooks/useHardwareBack";
 import { goBackOrNavigate, resetToScreen } from "../../utils/navigationHelpers";
 
-function mapBillItemsForEditor(billItems = []) {
-  return billItems.map(toEditorItem);
+function prepareEditorItem(item, isEditMode) {
+  if (item.split) {
+    return item;
+  }
+
+  if (item.split_type || isEditMode) {
+    return toEditorItem(item);
+  }
+
+  return {
+    ...item,
+    split: SPLIT_EVERYONE,
+    sharedWith: item.sharedWith || [],
+  };
+}
+
+function prepareIncomingItems(rawItems = [], isEditMode = false) {
+  const prepared = rawItems.map((item) => prepareEditorItem(item, isEditMode));
+  return splitChargeItems(prepared);
 }
 
 export default function BillDetailsScreen({ navigation,route }) {
@@ -59,6 +82,9 @@ export default function BillDetailsScreen({ navigation,route }) {
   const returnScreen = route.params?.returnScreen || (isEditMode ? "CreatedSplits" : "MyOwe");
   const [people, setPeople] = useState([]);
   const [items, setItems] = useState([]);
+  const [charges, setCharges] = useState(emptyBillCharges());
+  const [editingItemId, setEditingItemId] = useState(null);
+  const [editingCharges, setEditingCharges] = useState(false);
   const [billDateLabel, setBillDateLabel] = useState(formatBillDateLabel());
   const [billPromptName, setBillPromptName] = useState("");
   const [saving, setSaving] = useState(false);
@@ -79,6 +105,8 @@ export default function BillDetailsScreen({ navigation,route }) {
   );
 
   const split_name = buildSplitName(billDateLabel, billPromptName);
+  const chargeItems = chargesToSplitItems(charges);
+  const splitItems = [...items, ...chargeItems];
 
   useEffect(() => {
     if (!isEditMode || editHydrated) {
@@ -104,8 +132,10 @@ export default function BillDetailsScreen({ navigation,route }) {
         source: person.source,
       }));
 
+      const prepared = prepareIncomingItems(bill.items || [], true);
       setPeople(ensureSelfInPeople(mappedPeople, selfPerson));
-      setItems(mapBillItemsForEditor(bill.items || []));
+      setItems(prepared.items);
+      setCharges(bill.meta?.bill_charges || prepared.charges);
 
       const parsed = parseSplitName(bill.split_name || "");
       setBillDateLabel(parsed.dateLabel || formatBillDateLabel());
@@ -154,10 +184,25 @@ export default function BillDetailsScreen({ navigation,route }) {
   }, [route.params?.selectedPeople, isEditMode, editHydrated]);
 
   useEffect(() => {
-    if (route.params?.Items?.length) {
-      setItems(route.params.Items);
+    if (!route.params?.Items?.length && !route.params?.billCharges) {
+      return;
     }
-  }, [route.params?.Items]);
+
+    if (route.params?.Items?.length) {
+      const prepared = prepareIncomingItems(route.params.Items, isEditMode);
+      setItems(prepared.items);
+      if (route.params?.billCharges) {
+        setCharges(route.params.billCharges);
+      } else if (hasBillCharges(prepared.charges)) {
+        setCharges(prepared.charges);
+      }
+      return;
+    }
+
+    if (route.params?.billCharges) {
+      setCharges(route.params.billCharges);
+    }
+  }, [route.params?.Items, route.params?.billCharges, isEditMode]);
 
   useEffect(() => {
     if (isEditMode && !route.params?.selectedPeople && route.params?.editBill) {
@@ -171,22 +216,30 @@ export default function BillDetailsScreen({ navigation,route }) {
       return;
     }
 
+    if (route.params?.merchant) {
+      setBillDateLabel((prev) => prev || formatBillDateLabel());
+      setBillPromptName((prev) => prev || String(route.params.merchant).slice(0, 80));
+      return;
+    }
+
     if (!isEditMode) {
       setBillDateLabel((prev) => prev || formatBillDateLabel());
     }
-  }, [route.params?.split_name, isEditMode, route.params?.selectedPeople, route.params?.editBill]);
+  }, [route.params?.split_name, route.params?.merchant, isEditMode, route.params?.selectedPeople, route.params?.editBill]);
 
   const addNewItem = () => {
-  const newItem = {
-    id: Date.now().toString(),
-    name: `Item ${items.length + 1}`,
-    qty: 1,
-    price: 0,
-    split: "equal",
-  };
+    const newItem = {
+      id: Date.now().toString(),
+      name: `Item ${items.length + 1}`,
+      qty: 1,
+      price: 0,
+      split: SPLIT_EVERYONE,
+      sharedWith: [],
+    };
 
-  setItems(prev => [...prev, newItem]);
-};
+    setItems((prev) => [...prev, newItem]);
+    setEditingItemId(newItem.id);
+  };
 
   const updateItemText = (id, field, value) => {
     setItems(prev =>
@@ -208,6 +261,13 @@ export default function BillDetailsScreen({ navigation,route }) {
     );
   };
 
+  const updateCharge = (field, value) => {
+    setCharges((prev) => ({
+      ...prev,
+      [field]: Math.max(0, Number(value) || 0),
+    }));
+  };
+
   const toggleSharer = (id, personId) => {
     setItems((prev) =>
       prev.map((item) => {
@@ -225,8 +285,11 @@ export default function BillDetailsScreen({ navigation,route }) {
     );
   };
 
-  const totalAmount = items.reduce((sum, item) => sum + getItemTotal(item), 0);
-  const shareTotals = getShareTotals(items, people);
+  const itemsSubtotal = items.reduce((sum, item) => sum + getItemTotal(item), 0);
+  const totalAmount = Number(
+    (itemsSubtotal + Number(charges.tax || 0) + Number(charges.service_charge || 0) - Number(charges.discount || 0)).toFixed(2)
+  );
+  const shareTotals = getShareTotals(splitItems, people);
 
    const buildBillPayload = (creatorMobile = "", peopleList = people, existingMeta = null) => {
   const totalPeople = peopleList.length;
@@ -257,8 +320,9 @@ export default function BillDetailsScreen({ navigation,route }) {
           creator_mobile: creatorMobile
             ? normalizeParticipantPhone(creatorMobile)
             : existingMeta?.creator_mobile,
+          bill_charges: charges,
         },
-    items: items.map((item) => toSavedItem(item, peopleList)),
+    items: splitItems.map((item) => toSavedItem(item, peopleList)),
 
     created_at: existingMeta?.created_at || new Date().toISOString(),
   };
@@ -363,44 +427,75 @@ export default function BillDetailsScreen({ navigation,route }) {
     const sharers = getSharers(item, people);
     const itemTotal = getItemTotal(item);
     const perHead = sharers.length ? (itemTotal / sharers.length).toFixed(2) : "0.00";
+    const isEditing = editingItemId === item.id;
+    const splitType = item.split || SPLIT_EVERYONE;
 
     return (
     <View style={styles.card}>
-      <TextInput
-            style={styles.standardinput}
-            keyboardType="default"
-            value={String(item.name)}
-            onChangeText={val => updateItemText(item.id, "name", val)}
+      <View style={styles.itemActions}>
+        <TouchableOpacity
+          style={[styles.itemActionBtn, styles.itemEditBtn]}
+          onPress={() => setEditingItemId(isEditing ? null : item.id)}
+          accessibilityLabel={isEditing ? `Done editing ${item.name}` : `Edit ${item.name}`}
+        >
+          <MaterialCommunityIcons
+            name={isEditing ? "check" : "pencil-outline"}
+            size={16}
+            color={colors.primary}
           />
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.itemActionBtn, styles.itemRemoveBtn]}
+          onPress={() => {
+            setItems(prev => prev.filter(entry => entry.id !== item.id));
+            if (isEditing) {
+              setEditingItemId(null);
+            }
+          }}
+          accessibilityLabel={`Remove ${item.name}`}
+        >
+          <MaterialCommunityIcons name="close" size={16} color={colors.danger} />
+        </TouchableOpacity>
+      </View>
 
-          <TouchableOpacity
-            style={{ position: "absolute", top: 8, right: 8 }}
-            onPress={() => {
-              setItems(prev => prev.filter(i => i.id !== item.id));
-            }}
-          >
-            <MaterialCommunityIcons name="close" size={20} color="#888" />
-          </TouchableOpacity>
+      {isEditing ? (
+        <TextInput
+          style={styles.standardinput}
+          keyboardType="default"
+          value={String(item.name)}
+          onChangeText={val => updateItemText(item.id, "name", val)}
+        />
+      ) : (
+        <Text style={styles.itemName}>{item.name}</Text>
+      )}
 
       <View style={styles.row}>
         <View style={styles.field}>
           <Text style={styles.fieldLabel}>Qty</Text>
-          <TextInput
-            style={styles.input}
-            keyboardType="numeric"
-            value={String(item.qty)}
-            onChangeText={val => updateItem(item.id, "qty", val)}
-          />
+          {isEditing ? (
+            <TextInput
+              style={styles.input}
+              keyboardType="numeric"
+              value={String(item.qty)}
+              onChangeText={val => updateItem(item.id, "qty", val)}
+            />
+          ) : (
+            <Text style={styles.listValue}>{item.qty}</Text>
+          )}
         </View>
 
         <View style={styles.field}>
           <Text style={styles.fieldLabel}>Price</Text>
-          <TextInput
-            style={styles.input}
-            keyboardType="numeric"
-            value={String(item.price)}
-            onChangeText={val => updateItem(item.id, "price", val)}
-          />
+          {isEditing ? (
+            <TextInput
+              style={styles.input}
+              keyboardType="numeric"
+              value={String(item.price)}
+              onChangeText={val => updateItem(item.id, "price", val)}
+            />
+          ) : (
+            <Text style={styles.listValue}>₹ {Number(item.price || 0).toFixed(2)}</Text>
+          )}
         </View>
 
         <View style={styles.field}>
@@ -411,63 +506,67 @@ export default function BillDetailsScreen({ navigation,route }) {
         </View>
       </View>
 
-      <Text style={styles.shareLabel}>Shared by</Text>
-      <View style={styles.splitRow}>
-        <SplitButton
-          styles={styles}
-          label="Everyone"
-          active={item.split === SPLIT_EVERYONE}
-          onPress={() => updateItem(item.id, "split", SPLIT_EVERYONE)}
-        />
-        <SplitButton
-          styles={styles}
-          label="Selected"
-          active={item.split === SPLIT_SELECTED}
-          onPress={() => updateItem(item.id, "split", SPLIT_SELECTED)}
-        />
-        <SplitButton
-          styles={styles}
-          label="By quantity"
-          active={item.split === SPLIT_CONSUMPTION}
-          onPress={() => updateItem(item.id, "split", SPLIT_CONSUMPTION)}
-        />
-      </View>
+      {splitType === SPLIT_CONSUMPTION ? (
+        <Text style={styles.shareHint}>
+          Quantities for this item are entered on Settle Bill.
+        </Text>
+      ) : (
+        <>
+          <Text style={styles.shareLabel}>Shared by</Text>
+          <View style={styles.splitRow}>
+            <SplitButton
+              styles={styles}
+              label="Everyone"
+              active={splitType === SPLIT_EVERYONE || splitType === "equal"}
+              onPress={() => updateItem(item.id, "split", SPLIT_EVERYONE)}
+            />
+            <SplitButton
+              styles={styles}
+              label="Selected"
+              active={splitType === SPLIT_SELECTED}
+              onPress={() => updateItem(item.id, "split", SPLIT_SELECTED)}
+            />
+          </View>
 
-      {item.split === SPLIT_SELECTED ? (
-        <View style={styles.sharerList}>
-          {people.map((person) => {
-            const selected = (item.sharedWith || []).includes(person.id);
-            const name = getPersonFullName(person) || "Unknown";
-            return (
-              <TouchableOpacity
-                key={person.id}
-                style={[styles.participantChip, selected ? styles.chip_self : styles.chip_open]}
-                onPress={() => toggleSharer(item.id, person.id)}
-                accessibilityRole="checkbox"
-                accessibilityState={{ checked: selected }}
-              >
-                <MaterialCommunityIcons
-                  name={selected ? "check-circle" : "checkbox-blank-circle-outline"}
-                  size={16}
-                  color={selected ? colors.primary : colors.muted}
-                  style={styles.sharerIcon}
-                />
-                <Text style={styles.chipName} numberOfLines={1}>
-                  {person.source === "self" ? `${name} (You)` : name}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
-      ) : null}
+          {splitType === SPLIT_SELECTED ? (
+            <View style={styles.sharerList}>
+              {people.map((person) => {
+                const selected = (item.sharedWith || []).includes(person.id);
+                const name = getPersonFullName(person) || "Unknown";
+                return (
+                  <TouchableOpacity
+                    key={person.id}
+                    style={[styles.participantChip, selected ? styles.chip_self : styles.chip_open]}
+                    onPress={() => toggleSharer(item.id, person.id)}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: selected }}
+                  >
+                    <MaterialCommunityIcons
+                      name={selected ? "check-circle" : "checkbox-blank-circle-outline"}
+                      size={16}
+                      color={selected ? colors.primary : colors.muted}
+                      style={styles.sharerIcon}
+                    />
+                    <Text style={styles.chipName} numberOfLines={1}>
+                      {person.source === "self" ? `${name} (You)` : name}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          ) : null}
 
-      <Text style={styles.shareHint}>
-        {item.split === SPLIT_CONSUMPTION
-          ? "Each person's quantity is entered on Settle Bill after saving."
-          : sharers.length
-            ? `₹${perHead} each · ${sharers.length} of ${people.length} people`
-            : "Tap the people who shared this item."}
-      </Text>
+          <Text style={styles.shareHint}>
+            {splitType === SPLIT_SELECTED
+              ? sharers.length
+                ? `₹${perHead} each · ${sharers.length} of ${people.length} people`
+                : "Tap the people who shared this item."
+              : sharers.length
+                ? `₹${perHead} each · ${people.length} people`
+                : ""}
+          </Text>
+        </>
+      )}
     </View>
     );
   };
@@ -477,7 +576,7 @@ export default function BillDetailsScreen({ navigation,route }) {
       <View style={[styles.statusBarFill, { height: insets.top }]} />
       <FlatList
         data={items}
-        extraData={people}
+        extraData={{ people, editingItemId, charges, editingCharges }}
         keyExtractor={item => item.id}
         renderItem={renderItem}
         keyboardShouldPersistTaps="handled"
@@ -527,6 +626,7 @@ export default function BillDetailsScreen({ navigation,route }) {
               navigation.navigate("People", {
                 selectedPeople: people,
                 Items: items,
+                billCharges: charges,
                 split_name: split_name,
                 mode: isEditMode ? "edit" : undefined,
                 billId: editBillId || undefined,
@@ -591,7 +691,68 @@ export default function BillDetailsScreen({ navigation,route }) {
         </View>
       </View>
 
+      {items.length ? (
+        <Text style={styles.listHint}>Use the pencil to correct an item, or the close icon to remove it.</Text>
+      ) : null}
+
       </>
+        }
+        ListFooterComponent={
+          <>
+            {hasBillCharges(charges) || editingCharges ? (
+              <View style={styles.summaryCard}>
+                <View style={styles.summaryHeader}>
+                  <Text style={styles.summaryTitle}>Bill summary</Text>
+                  <TouchableOpacity onPress={() => setEditingCharges((prev) => !prev)}>
+                    <Text style={styles.secondaryActionText}>
+                      {editingCharges ? "Done" : "Correct"}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+                <SummaryRow
+                  styles={styles}
+                  label="Items"
+                  value={itemsSubtotal}
+                  editing={false}
+                />
+                {(Number(charges.tax) > 0 || editingCharges) ? (
+                  <SummaryRow
+                    styles={styles}
+                    label="Tax"
+                    value={charges.tax}
+                    editing={editingCharges}
+                    onChange={(value) => updateCharge("tax", value)}
+                  />
+                ) : null}
+                {(Number(charges.service_charge) > 0 || editingCharges) ? (
+                  <SummaryRow
+                    styles={styles}
+                    label="Service & other charges"
+                    value={charges.service_charge}
+                    editing={editingCharges}
+                    onChange={(value) => updateCharge("service_charge", value)}
+                  />
+                ) : null}
+                {(Number(charges.discount) > 0 || editingCharges) ? (
+                  <SummaryRow
+                    styles={styles}
+                    label="Discount"
+                    value={-Number(charges.discount || 0)}
+                    editing={editingCharges}
+                    onChange={(value) => updateCharge("discount", value)}
+                    editValue={charges.discount}
+                  />
+                ) : null}
+                <SummaryRow
+                  styles={styles}
+                  label="Total"
+                  value={totalAmount}
+                  editing={false}
+                  strong
+                />
+              </View>
+            ) : null}
+          </>
         }
       />
 
@@ -627,5 +788,25 @@ function SplitButton({ styles, label, active, onPress }) {
         {label}
       </Text>
     </TouchableOpacity>
+  );
+}
+
+function SummaryRow({ styles, label, value, editing, onChange, editValue, strong }) {
+  return (
+    <View style={styles.summaryRow}>
+      <Text style={[styles.summaryLabel, strong && styles.summaryStrong]}>{label}</Text>
+      {editing ? (
+        <TextInput
+          style={styles.summaryInput}
+          keyboardType="numeric"
+          value={String(editValue ?? value ?? 0)}
+          onChangeText={onChange}
+        />
+      ) : (
+        <Text style={[styles.summaryValue, strong && styles.summaryStrong]}>
+          ₹ {Number(value || 0).toFixed(2)}
+        </Text>
+      )}
+    </View>
   );
 }

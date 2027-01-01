@@ -91,38 +91,120 @@ function normalizeScanResponse(data) {
   };
 }
 
-/** Tax and extra charges become their own lines so shares cover the full bill. */
-export function buildChargeItems(parseMeta, items = []) {
+const CHARGE_NAME_TAX = "tax";
+const CHARGE_NAME_SERVICE = "service & other charges";
+const CHARGE_NAME_SERVICE_ALIAS = "service charge";
+const CHARGE_NAME_DISCOUNT = "discount";
+
+function lineAmount(item) {
+  const qty = toNumber(item.qty, 1) || 1;
+  const price = toNumber(item.price ?? item.rate, 0);
+  const amount = toNumber(item.amount, 0);
+  if (amount !== 0 && (item.price == null && item.rate == null)) {
+    return amount;
+  }
+  return Number((qty * price).toFixed(2)) || amount;
+}
+
+function chargeKind(name) {
+  const normalized = String(name || "").trim().toLowerCase();
+  if (normalized === CHARGE_NAME_TAX) {
+    return "tax";
+  }
+  if (normalized === CHARGE_NAME_SERVICE || normalized === CHARGE_NAME_SERVICE_ALIAS) {
+    return "service_charge";
+  }
+  if (normalized === CHARGE_NAME_DISCOUNT) {
+    return "discount";
+  }
+  return null;
+}
+
+export function emptyBillCharges() {
+  return { tax: 0, service_charge: 0, discount: 0 };
+}
+
+export function hasBillCharges(charges = emptyBillCharges()) {
+  return (
+    toNumber(charges.tax) > 0 ||
+    toNumber(charges.service_charge) > 0 ||
+    toNumber(charges.discount) > 0
+  );
+}
+
+export function splitChargeItems(items = []) {
+  const charges = emptyBillCharges();
+  const foodItems = [];
+
+  items.forEach((item) => {
+    const kind = chargeKind(item.name);
+    if (!kind) {
+      foodItems.push(item);
+      return;
+    }
+
+    const amount = Math.abs(lineAmount(item));
+    charges[kind] = Number((charges[kind] + amount).toFixed(2));
+  });
+
+  return { items: foodItems, charges };
+}
+
+/** Keep tax, service, and discount as totals when they belong on top of item prices. */
+export function extractBillCharges(parseMeta, items = []) {
+  const charges = emptyBillCharges();
   if (!parseMeta || !items.length) {
-    return [];
+    return charges;
   }
 
-  const charges = [
-    { name: "Tax", amount: toNumber(parseMeta.tax) },
-    { name: "Service & other charges", amount: toNumber(parseMeta.service_charge) },
-  ].filter((charge) => charge.amount > 0);
+  charges.tax = toNumber(parseMeta.tax);
+  charges.service_charge = toNumber(parseMeta.service_charge);
+  charges.discount = toNumber(parseMeta.discount);
 
-  const itemsTotal = items.reduce((sum, item) => sum + item.amount, 0);
-  const chargesTotal = charges.reduce((sum, charge) => sum + charge.amount, 0);
+  const itemsTotal = items.reduce((sum, item) => sum + toNumber(item.amount ?? lineAmount(item)), 0);
   const billTotal = toNumber(parseMeta.total);
-  const discount = toNumber(parseMeta.discount);
+  const withCharges = itemsTotal + charges.tax + charges.service_charge - charges.discount;
 
-  // Skip charges when item prices already add up to the bill total.
-  if (billTotal > 0 && chargesTotal > 0) {
-    const withCharges = Math.abs(itemsTotal + chargesTotal - discount - billTotal);
-    const withoutCharges = Math.abs(itemsTotal - discount - billTotal);
-    if (withoutCharges < withCharges) {
-      return [];
+  if (billTotal > 0) {
+    const alreadyIncluded = Math.abs(itemsTotal - billTotal);
+    const addedOnTop = Math.abs(withCharges - billTotal);
+    if (alreadyIncluded <= addedOnTop) {
+      return emptyBillCharges();
     }
   }
 
-  return charges.map(({ name, amount }) => ({
-    name,
-    qty: 1,
-    rate: amount,
-    amount,
-    price: amount,
-  }));
+  return charges;
+}
+
+export function chargesToSplitItems(charges = emptyBillCharges()) {
+  const rows = [];
+  const tax = toNumber(charges.tax);
+  const service = toNumber(charges.service_charge);
+  const discount = toNumber(charges.discount);
+
+  if (tax > 0) {
+    rows.push({ id: "charge-tax", name: "Tax", qty: 1, price: tax, split: "equal" });
+  }
+  if (service > 0) {
+    rows.push({
+      id: "charge-service",
+      name: "Service & other charges",
+      qty: 1,
+      price: service,
+      split: "equal",
+    });
+  }
+  if (discount > 0) {
+    rows.push({
+      id: "charge-discount",
+      name: "Discount",
+      qty: 1,
+      price: -discount,
+      split: "equal",
+    });
+  }
+
+  return rows;
 }
 
 async function postBillScan(path, image) {

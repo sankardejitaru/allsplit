@@ -54,7 +54,7 @@ export default function MyOweScreen({ navigation, route }) {
   };
   const buildPayload = (type) => {
       const payload = {
-        type: type, // "scan", "upload", or "manual"
+        type: type, // "scan" or "upload"
         split_name: "",
         contacts: [], // This will be filled in the next step],
         items : [], // This will be filled in the next step
@@ -232,14 +232,6 @@ export default function MyOweScreen({ navigation, route }) {
             >
               <Ionicons name="cloud-upload" size={22} color="#1A9B4B" />
               <Text style={styles.optionText}>Upload Bill</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity 
-              style={styles.optionButton} 
-              onPress={() => { setShowOptions(false); buildPayload('manual'); }}
-            >
-              <Ionicons name="create" size={22} color="#1A9B4B" />
-              <Text style={styles.optionText}>Add Manually</Text>
             </TouchableOpacity>
           </View>
         </View>
